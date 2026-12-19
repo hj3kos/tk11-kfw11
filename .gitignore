@@ -1,0 +1,5 @@
+# Build artifacts / local toolchain (not redistributed)
+*.elf
+*.bin
+*.o
+packed.bin
