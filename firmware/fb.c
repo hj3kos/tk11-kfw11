@@ -19,7 +19,12 @@ void fb_text(fbuf fb,int x,int y,const char*s,const unsigned char*g,int w,int h)
     for(;*s;s++){ fb_char(fb,x,y,*s,g,w,h); x+=w+1; }
 }
 void t57(fbuf fb,int x,int y,const char*s){ fb_text(fb,x,y,s,(const unsigned char*)f57,5,7); }
-void t35(fbuf fb,int x,int y,const char*s){ fb_text(fb,x,y,s,(const unsigned char*)f35,3,5); }
+// font3x5 has no real lowercase glyphs (all a-z share one placeholder) —
+// fold a-z to A-Z so text renders as capitals (UI is all-caps anyway)
+static void fb_text_u(fbuf fb,int x,int y,const char*s,const unsigned char*g,int w,int h){
+    for(;*s;s++){ int c=(unsigned char)*s; if(c>='a'&&c<='z')c-='a'-'A'; fb_char(fb,x,y,c,g,w,h); x+=w+1; }
+}
+void t35(fbuf fb,int x,int y,const char*s){ fb_text_u(fb,x,y,s,(const unsigned char*)f35,3,5); }
 void fb_rect(fbuf fb,int x,int y,int w,int h){   // outline only
     for(int i=0;i<w;i++){ fb_px(fb,x+i,y); fb_px(fb,x+i,y+h-1); }
     for(int i=0;i<h;i++){ fb_px(fb,x,y+i); fb_px(fb,x+w-1,y+i); }
