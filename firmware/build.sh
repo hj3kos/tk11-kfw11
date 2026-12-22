@@ -9,7 +9,9 @@ CC=${CC:-arm-none-eabi-gcc}
 OBJCOPY=${OBJCOPY:-arm-none-eabi-objcopy}
 
 "$CC" -mcpu=cortex-m3 -mthumb -Os -nostdlib -nostartfiles \
-    -ffreestanding -T link3.ld kfw11.c -o kfw11.elf
+    -ffreestanding -T link3.ld \
+    main.c hal.c fb.c display.c ui.c input.c radio.c radio_fsk.c clk.c \
+    apps/vfo.c apps/menu.c apps/msg.c -o kfw11.elf
 "$OBJCOPY" -O binary kfw11.elf kfw11.bin
 
 SIZE=$("$OBJCOPY" -h kfw11.elf | awk '/\.text/{print strtonum("0x"$3)}' 2>/dev/null || true)
