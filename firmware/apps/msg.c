@@ -14,7 +14,7 @@
 
 // ---- message store (ring, chronological) ----
 #define MMAX 16
-#define MLEN 48
+#define MLEN 80
 static char mt[MMAX][MLEN+1];
 static unsigned char md[MMAX];          // 0=recv 1=sent
 static int mwr=0, mnum=0;
@@ -30,10 +30,10 @@ static int msg_idx(int k){ return (mwr-mnum+k+MMAX)%MMAX; }  // k=0 oldest
 static const char *canned[10]={"PING","OK","YES","NO","ON MY WAY","CALL ME","WHERE ARE YOU?","WAIT","THANKS","HELLO"};
 
 // ---- multi-tap tables (keycode 0-9) ----
-static const char *TAP[10]={" ","?!.,:;-","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz"};
+static const char *TAP[10]={" ","?!.,:;-","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ"};
 
 // ---- app state ----
-enum {SC_LIST,SC_VIEW,SC_EDIT,SC_PICK};
+enum {SC_LIST,SC_VIEW,SC_EDIT,SC_PICK,SC_DEL};
 static int scr=SC_LIST, sel=0, wtop=0;
 static int psel=0;
 static char comp[64]; static int clen=0;
@@ -41,6 +41,19 @@ static int pendch=-1, pendkey=-1, pendtaps=0; static unsigned pend_t=0;
 static unsigned seen_seq=0, idle_t=0;
 static char asc[141];
 static unsigned cool_t=0;
+
+static void msg_del(int k){          // remove position k (0=oldest), shift newer down
+    int last=mnum-1;
+    for(int j=k;j<last;j++){
+        int d=msg_idx(j), s=msg_idx(j+1);
+        for(int c=0;c<=MLEN;c++) mt[d][c]=mt[s][c];
+        md[d]=md[s];
+    }
+    mnum--; mwr=(mwr-1+MMAX)%MMAX;
+    if(sel>=mnum) sel=mnum-1;
+    if(sel<0) sel=0;
+    if(wtop>=mnum) wtop=mnum>6?mnum-6:0;
+}
 
 static void frame_to_ascii(const unsigned short *w,int n){
     int ap=0;
@@ -55,9 +68,9 @@ static void frame_to_ascii(const unsigned short *w,int n){
 }
 
 static void hdr(fbuf fb){
-    t35(fb,2,1,"TEXT K5");
+    t35(fb,4,1,"TEXT K5");
     char fqbuf[12]; fmt_freq(g_vfo?g_fqB:g_fqA,fqbuf);
-    t35(fb,44,1,fqbuf);
+    t35(fb,46,1,fqbuf);
     fb_batt(fb,114,0,g_battlv);
 }
 static void trunc(char *o,const char*s,int w){  // copy up to w chars
@@ -66,7 +79,7 @@ static void trunc(char *o,const char*s,int w){  // copy up to w chars
 
 static void draw_list(fbuf fb){
     fb_clear(fb); hdr(fb);
-    if(mnum==0){ t35(fb,2,20,"(no messages)"); }
+    if(mnum==0){ t35(fb,4,20,"(no messages)"); }
     // window: up to 6 lines starting at wtop
     for(int r=0;r<6;r++){
         int k=wtop+r; if(k>=mnum) break;
@@ -76,23 +89,36 @@ static void draw_list(fbuf fb){
         line[lp++]= (k==sel)?'>':' '; line[lp++]= md[i]?'>':'<';
         line[lp++]=' ';
         trunc(line+lp,mt[i],29);
-        t35(fb,2,y,line);
+        t35(fb,4,y,line);
     }
-    t35(fb,2,56,"1=NEW 2=QUICK EXIT=BACK");
+    t35(fb,4,56,"1=NEW 2=QUICK 3=DEL EXIT=BACK");
 }
 static void draw_view(fbuf fb){
     fb_clear(fb); hdr(fb);
     int i=msg_idx(sel<0?0:sel);
-    t35(fb,2,9, md[i]?"SENT":"RECV");
+    t35(fb,4,9, md[i]?"SENT":"RECV");
     // wrap text at ~30 chars, up to 5 lines
     const char*s=mt[i]; int len=0; while(s[len])len++;
     for(int ln=0;ln<5;ln++){
         char chunk[32]; int cp=0;
         while(cp<30 && ln*30+cp<len){ chunk[cp]=s[ln*30+cp]; cp++; }
         chunk[cp]=0; if(!cp)break;
-        t35(fb,2,18+ln*8,chunk);
+        t35(fb,4,18+ln*8,chunk);
     }
-    t35(fb,2,56,"MENU/EXIT=BACK");
+    // diag: S=syncs P=pktflags G=crc-ok T=tx N=last goodn words
+    unsigned dg[5]; radio_fsk_dbg(dg);
+    char dl[30]; int dp=0;
+    const char *names="SPGTN";
+    for(int i=0;i<5;i++){
+        dl[dp++]=names[i]; dl[dp++]='=';
+        unsigned v=dg[i]; char tmp[8]; int tp=0;
+        if(!v) tmp[tp++]='0';
+        while(v){ tmp[tp++]='0'+(v%10); v/=10; }
+        while(tp) dl[dp++]=tmp[--tp];
+        dl[dp++]=' ';
+    }
+    dl[dp]=0;
+    t35(fb,4,56,dl);
 }
 static void draw_edit(fbuf fb){
     fb_clear(fb); hdr(fb);
@@ -105,17 +131,17 @@ static void draw_edit(fbuf fb){
         char chunk[32]; int cp=0;
         while(cp<30&&ln*30+cp<bp){chunk[cp]=buf[ln*30+cp];cp++;}
         chunk[cp]=0; if(!cp)break;
-        t35(fb,2,10+ln*8,chunk);
+        t35(fb,4,10+ln*8,chunk);
     }
     // cursor block after text
-    int cx=2+((bp%30))*4, cy=10+(bp/30)*8;
+    int cx=4+((bp%30))*4, cy=10+(bp/30)*8;
     fb_fill(fb,cx,cy,3,5);
-    t35(fb,2,56,"MENU=SEND EXIT=CAN");
-    t35(fb,60,48,"#=DEL *=SP");
+    t35(fb,4,56,"MENU=SEND EXIT=CAN");
+    t35(fb,62,48,"#=DEL *=SP");
 }
 static void draw_pick(fbuf fb){
     fb_clear(fb); hdr(fb);
-    t35(fb,2,8,"QUICK MSG:");
+    t35(fb,4,8,"QUICK MSG:");
     for(int r=0;r<6;r++){
         int k=psel-2+r; if(k<0||k>=10) continue;
         int y=16+r*7;
@@ -123,9 +149,24 @@ static void draw_pick(fbuf fb){
         if(k==psel){ line[lp++]='>';line[lp++]=' '; }
         else { line[lp++]=' ';line[lp++]=' '; }
         trunc(line+lp,canned[k],20);
-        t35(fb,2,y,line);
+        t35(fb,4,y,line);
     }
-    t35(fb,2,56,"MENU=SEND EXIT=CAN");
+    t35(fb,4,56,"MENU=SEND EXIT=CAN");
+}
+
+static void draw_del(fbuf fb){
+    fb_clear(fb); hdr(fb);
+    int i=msg_idx(sel<0?0:sel);
+    t35(fb,4,10,"DELETE THIS MSG?");
+    // wrap text at ~30 chars, up to 3 lines
+    const char*s=mt[i]; int len=0; while(s[len])len++;
+    for(int ln=0;ln<3;ln++){
+        char chunk[32]; int cp=0;
+        while(cp<30 && ln*30+cp<len){ chunk[cp]=s[ln*30+cp]; cp++; }
+        chunk[cp]=0; if(!cp)break;
+        t35(fb,4,20+ln*8,chunk);
+    }
+    t35(fb,4,56,"MENU=YES EXIT=NO");
 }
 
 static void draw_app(fbuf fb){
@@ -133,6 +174,7 @@ static void draw_app(fbuf fb){
         case SC_LIST: draw_list(fb); break;
         case SC_VIEW: draw_view(fb); break;
         case SC_EDIT: draw_edit(fb); break;
+        case SC_DEL:  draw_del(fb); break;
         default:      draw_pick(fb); break;
     }
 }
@@ -172,10 +214,15 @@ static void msg_key(int ev){
         else if(k==0x11){ if(mnum){scr=SC_VIEW;display_request();} }
         else if(k==1){ scr=SC_EDIT; clen=0;comp[0]=0;pendch=-1;pendkey=-1;display_request(); }
         else if(k==2){ scr=SC_PICK; psel=0;display_request(); }
+        else if(k==3){ if(mnum){ scr=SC_DEL; display_request(); } }
         else if(k==0x12){ app_switch_to(&app_menu); }
         break;
     case SC_VIEW:
         if(k==0x11||k==0x12){ scr=SC_LIST; display_request(); }
+        break;
+    case SC_DEL:
+        if(k==0x11){ if(mnum){ msg_del(sel); } scr=SC_LIST; display_request(); }
+        else if(k!=0x12){ scr=SC_LIST; display_request(); }   // any other key = cancel
         break;
     case SC_EDIT:
         if(k==0x11){ pend_commit(); do_send(comp); break; }

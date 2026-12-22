@@ -30,6 +30,7 @@ static void bk_shift8(unsigned char v){
     }
 }
 void bk_write(int bank,unsigned char reg,unsigned short val){
+    BCLK(0);   // keypad scan leaves BK CLK high -> idle it low BEFORE cs
     if(bank) GPIO_BB(1,11)=0; else BCS0(0);
     bk_shift8(reg);
     bkdelay();
@@ -41,6 +42,7 @@ void bk_write(int bank,unsigned char reg,unsigned short val){
 }
 unsigned short bk_read(int bank,unsigned char reg){
     unsigned short v=0;
+    BCLK(0);   // idle BK CLK low before cs (keypad may leave it high)
     if(bank) GPIO_BB(1,11)=0; else BCS0(0);
     bk_shift8(reg|0x80);
     // pin4 to input
@@ -107,6 +109,8 @@ static void bk_csf(int bank,int v){
     GPIOW(1)=b;
 }
 void bk_writefb(int bank,unsigned char reg,unsigned short val){
+    GPIOW(0xb)&=~0x30u;   // idle CLK+DATA low before cs asserts
+    bk_fdelay();
     bk_csf(bank,0); bk_fdelay();
     bk_shift8f(reg); bk_fdelay();
     bk_shift8f(val>>8); bk_shift8f(val&0xff); bk_fdelay();
@@ -114,6 +118,8 @@ void bk_writefb(int bank,unsigned char reg,unsigned short val){
 }
 unsigned short bk_readf(int bank,unsigned char reg){
     unsigned short v=0;
+    GPIOW(0xb)&=~0x30u;   // idle CLK+DATA low before cs asserts
+    bk_fdelay();
     bk_csf(bank,0); bk_fdelay();
     bk_shift8f(reg|0x80); bk_fdelay();
     GPIO_BB(0xd,4)=0; GPIO_BB(0xc,4)=1;

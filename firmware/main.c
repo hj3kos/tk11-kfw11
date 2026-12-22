@@ -110,8 +110,12 @@ static void svc_power(void){
             blon=0; GPIO_BB(1,12)=0;
         }
     }
-    // battery poll: sync ADC ch0 every ~1s when async engine idle
-    if((int32_t)(ms_now()-t_bat)>=1000 && adcst==0){ t_bat=ms_now(); adv0=adc_read_sync(0); }
+    // battery poll: sync ADC ch0 every ~1s when async engine idle.
+    // NEVER while FSK listens: adc_read_sync can stall ~280ms on a hung
+    // conversion -> RX FIFO (8 words ~106ms) overflows -> lost frame words
+    if((int32_t)(ms_now()-t_bat)>=1000 && adcst==0 && !radio_fsk_listening()){
+        t_bat=ms_now(); adv0=adc_read_sync(0);
+    }
     {
         // battery buckets from LDOIN (rough, uncalibrated)
         int lv = adv0>0xc00?3 : adv0>0x900?2 : adv0>0x600?1 : 0;
@@ -203,7 +207,9 @@ void boot_entry(void){
     cur=&app_vfo; if(cur->enter) cur->enter();
     display_request();
     for(;;){
-        radio_fsk_service();              // hard real-time: FSK FIFO drain
+        if(radio_fsk_listening()){
+            for(int i=0;i<3;i++) radio_fsk_service();  // burst drain: FIFO never overflows
+        } else radio_fsk_service();
         input_poll(ms_now());             // full matrix scan + ms debounce
         int ev;
         while((ev=input_event())>=0){ if(cur->on_key) cur->on_key(ev); }
